@@ -14,13 +14,9 @@
     "noEmit": true,
     "jsx": "react-jsx",
 
-    /* Silencia a advertência de descontinuação do TypeScript */
-    "ignoreDeprecations": "6.0",
-
-    /* Path alias — depth-invariant imports for src (@/foo === src/foo from any file) */
-    "baseUrl": ".",
+    /* Path alias */
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["./src/*"]
     },
 
     /* Linting */

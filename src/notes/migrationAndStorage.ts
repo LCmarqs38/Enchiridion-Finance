@@ -14,6 +14,14 @@ export interface LegacyBlock {
 const BASE_STORAGE_KEY = 'enchiridion_notion_pages_v8';
 const BACKUP_MIGRATION_KEY = 'enchiridion_pre_tiptap_backup_v8';
 
+function isSafeLinkUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (/^(https?:|mailto:)/i.test(trimmed)) return true;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !trimmed.startsWith('//')) return true;
+  return false;
+}
+
 export function getCurrentUserNamespace(): string {
   try {
     const raw = localStorage.getItem('pf_auth_user');
@@ -57,8 +65,7 @@ function createParagraphNode(inlineContent?: JSONContent[]): JSONContent {
 
 export function parseHtmlToTiptapInline(html: string): JSONContent[] {
   if (!html || html === '<br>') return [];
-  const temp = document.createElement('div');
-  temp.innerHTML = html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
 
   const result: JSONContent[] = [];
 
@@ -84,6 +91,10 @@ export function parseHtmlToTiptapInline(html: string): JSONContent[] {
         return;
       }
 
+      if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object') {
+        return;
+      }
+
       const nextMarks = [...activeMarks];
       if (
         tag === 'b' ||
@@ -105,8 +116,11 @@ export function parseHtmlToTiptapInline(html: string): JSONContent[] {
       if (tag === 'code') {
         nextMarks.push({ type: 'code' });
       }
-      if (tag === 'a' && el.getAttribute('href')) {
-        nextMarks.push({ type: 'link', attrs: { href: el.getAttribute('href') } });
+      if (tag === 'a') {
+        const href = el.getAttribute('href');
+        if (isSafeLinkUrl(href)) {
+          nextMarks.push({ type: 'link', attrs: { href: href!.trim() } });
+        }
       }
       if (el.style.color) {
         nextMarks.push({ type: 'textStyle', attrs: { color: el.style.color } });
@@ -121,7 +135,7 @@ export function parseHtmlToTiptapInline(html: string): JSONContent[] {
     }
   }
 
-  temp.childNodes.forEach((child) => traverse(child, []));
+  doc.body.childNodes.forEach((child) => traverse(child, []));
   return result;
 }
 
@@ -463,7 +477,9 @@ export function jsonToMarkdown(doc: JSONContent, pageTitle: string): string {
             if (m.type === 'bold') t = `**${t}**`;
             if (m.type === 'italic') t = `*${t}*`;
             if (m.type === 'strike') t = `~~${t}~~`;
-            if (m.type === 'link' && m.attrs?.href) t = `[${t}](${m.attrs.href})`;
+            if (m.type === 'link' && isSafeLinkUrl(m.attrs?.href)) {
+              t = `[${t}](${m.attrs!.href.trim()})`;
+            }
           }
         }
         return t;

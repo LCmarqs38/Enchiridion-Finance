@@ -27,6 +27,24 @@ import {
 } from 'lucide-react';
 import { CALLOUT_ICONS } from './types';
 
+function sanitizeHref(url: string | null | undefined): string {
+  if (!url) return '#';
+  const trimmed = url.trim();
+  if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !trimmed.startsWith('//')) return trimmed;
+  return '#';
+}
+
+function sanitizeImageSrc(src: string | null | undefined): string {
+  if (!src) return '';
+  const trimmed = src.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^data:image\/(png|jpe?g|gif|webp);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
 export interface PageBridge {
   getPageInfo: (id: string) => { title: string; icon: string } | null;
   openPage: (id: string) => void;
@@ -414,7 +432,7 @@ const BookmarkComponent = ({ node }: any) => {
       <a
         href={safeHref}
         target="_blank"
-        rel="noreferrer"
+        rel="noopener noreferrer nofollow"
         className="flex items-center justify-between p-3 rounded-xl bg-[#181E24] hover:bg-[#222A33] border border-[#1E293B] transition group"
       >
         <div className="flex items-center gap-3 truncate">
@@ -448,6 +466,46 @@ export const BookmarkNode = Node.create({
   },
   addNodeView() {
     return ReactNodeViewRenderer(BookmarkComponent);
+  },
+});
+
+const SafeLink = Link.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      href: {
+        default: null,
+        parseHTML: (element) => {
+          const href = element.getAttribute('href');
+          return sanitizeHref(href) === '#' && href ? null : sanitizeHref(href);
+        },
+        renderHTML: (attributes) => {
+          const safe = sanitizeHref(attributes.href);
+          if (!attributes.href || safe === '#') return {};
+          return { href: safe };
+        },
+      },
+    };
+  },
+});
+
+const SafeImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      src: {
+        default: null,
+        parseHTML: (element) => {
+          const src = sanitizeImageSrc(element.getAttribute('src'));
+          return src || null;
+        },
+        renderHTML: (attributes) => {
+          const src = sanitizeImageSrc(attributes.src);
+          if (!src) return {};
+          return { src };
+        },
+      },
+    };
   },
 });
 
@@ -659,10 +717,11 @@ export function createEnchiridionExtensions() {
     TextStyle,
     Color,
     Highlight.configure({ multicolor: true }),
-    Link.configure({
+    SafeLink.configure({
       openOnClick: false,
       HTMLAttributes: {
         class: 'text-blue-400 underline cursor-pointer',
+        rel: 'noopener noreferrer nofollow',
       },
     }),
     TaskList,
@@ -673,7 +732,7 @@ export function createEnchiridionExtensions() {
     TableRow,
     TableHeader,
     TableCell,
-    Image.configure({
+    SafeImage.configure({
       HTMLAttributes: {
         class: 'rounded-xl max-w-full my-3 border border-[#1E293B]',
       },

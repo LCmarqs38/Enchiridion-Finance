@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Home,
   PlusCircle,
@@ -7,8 +7,6 @@ import {
   Clock,
   LogOut,
   RotateCcw,
-  Download,
-  Upload,
   FileText,
 } from 'lucide-react';
 import Dashboard from '@/pages/Dashboard';
@@ -20,11 +18,7 @@ import Login from '@/pages/Login';
 import NavItem from '@/components/NavItem';
 import Anotacoes from '@/pages/Anotacoes';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import {
-  pushPagesToSupabase,
-  getCurrentUserNamespace,
-  getUserNotesStorageKey,
-} from '@/notes/migrationAndStorage';
+import { getCurrentUserNamespace } from '@/notes/migrationAndStorage';
 
 const PAGES = [
   { id: 'inicio', label: 'Início', icon: Home, component: Dashboard },
@@ -35,15 +29,13 @@ const PAGES = [
   { id: 'anotacoes', label: 'Notas', icon: FileText, component: Anotacoes },
 ];
 
-const STORAGE_MAP = {
-  transactions: 'pf_transactions',
-  budgets: 'pf_budgets',
-  receivables: 'pf_receivables',
-  categories: 'pf_categories',
-  investments: 'pf_investments',
-} as const;
-
-const FINANCIAL_KEYS: string[] = Object.values(STORAGE_MAP);
+const FINANCIAL_KEYS: string[] = [
+  'pf_transactions',
+  'pf_budgets',
+  'pf_receivables',
+  'pf_categories',
+  'pf_investments',
+];
 const RESET_KEYS = ['pf_transactions', 'pf_receivables', 'pf_budgets', 'pf_investments'];
 
 const safeParse = (key: string, fallback: any = []) => {
@@ -132,7 +124,6 @@ export default function App() {
     }
   );
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -271,92 +262,6 @@ export default function App() {
     setUser(null);
   };
 
-  const handleExportJSON = () => {
-    const userNotesKey = getUserNotesStorageKey();
-    const data: Record<string, any> = {
-      notes: safeParse(userNotesKey, safeParse('enchiridion_notion_pages_v8', null)),
-      workspaceTitle: localStorage.getItem('enchiridion_workspace_title') || 'ENCHIRIDION',
-    };
-
-    Object.entries(STORAGE_MAP).forEach(([exportKey, storageKey]) => {
-      data[exportKey] = safeParse(storageKey, []);
-    });
-
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `backup_financas_${new Date().toISOString().split('T')[0]}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const data = JSON.parse(event.target?.result as string);
-
-        if (
-          !window.confirm(
-            'Isso vai substituir todos os seus dados atuais pelo backup. Deseja continuar?'
-          )
-        ) {
-          e.target.value = '';
-          return;
-        }
-
-        const ns = getCurrentUserNamespace();
-        const now = Date.now();
-        const cloudPayload: { storage_key: string; data: any; updated_at: number }[] = [];
-
-        Object.entries(STORAGE_MAP).forEach(([exportKey, storageKey]) => {
-          if (data[exportKey]) {
-            const raw = JSON.stringify(data[exportKey]);
-            localStorage.setItem(storageKey, raw);
-            localStorage.setItem(`${ns}::${storageKey}`, raw);
-            localStorage.setItem(`${storageKey}__updated_at`, String(now));
-            localStorage.setItem(`${ns}::${storageKey}__updated_at`, String(now));
-            cloudPayload.push({
-              storage_key: `${ns}::${storageKey}`,
-              data: data[exportKey],
-              updated_at: now,
-            });
-          }
-        });
-
-        if (isSupabaseConfigured && supabase && cloudPayload.length > 0) {
-          await supabase
-            .from('financial_storage')
-            .upsert(cloudPayload, { onConflict: 'storage_key' });
-        }
-
-        if (data.notes) {
-          const userNotesKey = getUserNotesStorageKey();
-          localStorage.setItem(userNotesKey, JSON.stringify(data.notes));
-          if (Array.isArray(data.notes)) {
-            await pushPagesToSupabase(data.notes);
-          }
-        }
-        if (data.workspaceTitle) {
-          localStorage.setItem('enchiridion_workspace_title', data.workspaceTitle);
-        }
-
-        alert('Backup restaurado com sucesso!');
-        window.location.reload();
-      } catch {
-        alert('Erro ao importar. Certifique-se de que o arquivo é um backup válido (JSON).');
-      }
-      e.target.value = '';
-    };
-    reader.readAsText(file);
-  };
-
   const handleResetData = async () => {
     if (
       !window.confirm(
@@ -404,14 +309,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full max-w-full bg-[#090A0F] flex overflow-x-hidden">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".json"
-        className="hidden"
-        onChange={handleImportJSON}
-      />
-
       <aside className="hidden lg:flex flex-col w-60 border-r border-slate-800/60 bg-[#0C0E14] fixed h-screen z-30">
         <div className="flex items-center gap-3 px-5 h-14 border-b border-slate-800/60">
           <div className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/80 flex items-center justify-center p-1.5 shadow-md">
@@ -459,24 +356,6 @@ export default function App() {
 
         <div className="p-3 border-t border-slate-800/60 space-y-1.5">
           <button
-            onClick={handleExportJSON}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-blue-400 hover:bg-slate-800/50 transition"
-            title="Exportar base de dados local"
-          >
-            <Download className="w-3.5 h-3.5 text-blue-500" />
-            <span>Backup JSON</span>
-          </button>
-
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-emerald-400 hover:bg-slate-800/50 transition"
-            title="Restaurar base de dados"
-          >
-            <Upload className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Restaurar Backup</span>
-          </button>
-
-          <button
             onClick={handleResetData}
             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-amber-400 hover:bg-slate-800/40 transition"
             title="Zerar Dados"
@@ -507,20 +386,6 @@ export default function App() {
             ENCHIRIDION
           </span>
           <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              onClick={handleExportJSON}
-              className="icon-btn p-1.5 text-slate-400 hover:text-blue-400 shrink-0"
-              title="Backup JSON"
-            >
-              <Download className="w-4 h-4 text-blue-500" />
-            </button>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="icon-btn p-1.5 text-slate-400 hover:text-emerald-400 shrink-0"
-              title="Restaurar Backup"
-            >
-              <Upload className="w-4 h-4 text-emerald-500" />
-            </button>
             <button
               onClick={handleResetData}
               className="icon-btn p-1.5 text-slate-400 hover:text-amber-400 shrink-0"
