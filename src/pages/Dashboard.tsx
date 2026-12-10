@@ -354,24 +354,24 @@ export default function Dashboard() {
         )}
 
         {chartTab === 'categoria' && (
-          <div className="h-64 sm:h-72 flex flex-col sm:flex-row items-center gap-4">
+          <div className="min-h-64 sm:min-h-72 flex flex-col sm:flex-row items-center gap-4">
             {categorySpending.length === 0 ? (
               <p className="text-xs text-slate-500 py-12 text-center w-full">
                 Nenhum gasto registrado neste período.
               </p>
             ) : (
               <>
-                <div className="relative w-full sm:w-1/2 h-56">
+                <div className="relative w-full sm:w-1/2 h-64 shrink-0">
                   <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
+                    <PieChart margin={{ top: 16, right: 24, bottom: 16, left: 24 }}>
                       <Pie
                         data={categorySpending}
                         dataKey="value"
                         nameKey="name"
                         cx="50%"
                         cy="50%"
-                        innerRadius={40}
-                        outerRadius={60}
+                        innerRadius="46%"
+                        outerRadius="72%"
                         paddingAngle={2}
                         stroke="none"
                         labelLine={false}
