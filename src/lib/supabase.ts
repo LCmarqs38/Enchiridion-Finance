@@ -1,10 +1,47 @@
-import { createClient } from '@supabase/supabase-js';
+const SESSION_TOKEN_KEY = 'pf_session_token';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+export function getSessionToken(): string | null {
+  try {
+    return localStorage.getItem(SESSION_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+export function setSessionToken(token: string | null) {
+  try {
+    if (token) {
+      localStorage.setItem(SESSION_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(SESSION_TOKEN_KEY);
+    }
+  } catch {}
+}
 
-export const supabase = isSupabaseConfigured
-  ? createClient(supabaseUrl!, supabaseAnonKey!)
-  : null;
+export async function callDataApi(
+  method: 'GET' | 'POST',
+  body?: unknown
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const token = getSessionToken();
+  if (!token) {
+    return { ok: false, status: 401, data: { error: 'NO_TOKEN' } };
+  }
+
+  const res = await fetch('/api/data', {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+  });
+
+  let parsed: any = null;
+  try {
+    parsed = await res.json();
+  } catch {
+    parsed = null;
+  }
+
+  return { ok: res.ok, status: res.status, data: parsed };
+}

@@ -17,7 +17,7 @@ import AReceber from '@/pages/AReceber';
 import Login from '@/pages/Login';
 import NavItem from '@/components/NavItem';
 import Anotacoes from '@/pages/Anotacoes';
-import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { callDataApi, setSessionToken } from '@/lib/supabase';
 import { getCurrentUserNamespace } from '@/notes/migrationAndStorage';
 
 const PAGES = [
@@ -87,30 +87,30 @@ function hydrateActiveUserWorkspace(ns: string) {
   }
 }
 
-async function pushFinancialKeyToSupabase(
+async function pushFinancialKeyToCloud(
   ns: string,
   storageKey: string,
   rawValue: string | null
 ) {
-  if (!isSupabaseConfigured || !supabase || rawValue === null) return;
+  if (rawValue === null) return;
   try {
     const parsedData = JSON.parse(rawValue);
     const updatedAt = Date.now();
-    const cloudKey = `${ns}::${storageKey}`;
 
     localStorage.setItem(`${storageKey}__updated_at`, String(updatedAt));
     localStorage.setItem(`${ns}::${storageKey}__updated_at`, String(updatedAt));
 
-    await supabase.from('financial_storage').upsert(
-      {
-        storage_key: cloudKey,
-        data: parsedData,
-        updated_at: updatedAt,
-      },
-      { onConflict: 'storage_key' }
-    );
+    await callDataApi('POST', {
+      financeItems: [
+        {
+          key: storageKey,
+          data: parsedData,
+          updatedAt,
+        },
+      ],
+    });
   } catch (err) {
-    console.error(`Erro ao sincronizar ${storageKey} com Supabase:`, err);
+    console.error(`Erro ao sincronizar ${storageKey} com a nuvem:`, err);
   }
 }
 
@@ -129,7 +129,6 @@ export default function App() {
     if (!user) return;
 
     const ns = getCurrentUserNamespace();
-    const prefix = `${ns}::`;
 
     let isMounted = true;
     let isApplyingRemote = false;
@@ -146,37 +145,39 @@ export default function App() {
 
         if (debounceTimers[key]) clearTimeout(debounceTimers[key]);
         debounceTimers[key] = setTimeout(() => {
-          pushFinancialKeyToSupabase(ns, key, value);
+          pushFinancialKeyToCloud(ns, key, value);
         }, 600);
       }
     };
 
     const syncAllFinancialData = async () => {
-      if (!isSupabaseConfigured || !supabase) return;
       try {
-        const { data: rows, error } = await supabase
-          .from('financial_storage')
-          .select('*')
-          .like('storage_key', `${prefix}%`);
-
-        if (error) {
-          console.error('Erro ao buscar financial_storage:', error.message);
+        const res = await callDataApi('GET');
+        if (!res.ok) {
+          if (res.status === 401) {
+            localStorage.removeItem('pf_auth_user');
+            setSessionToken(null);
+            if (isMounted) setUser(null);
+          }
           return;
         }
 
+        const rows: Array<{ key: string; data: any; updatedAt: number }> = Array.isArray(
+          res.data?.finance
+        )
+          ? res.data.finance
+          : [];
+
         const remoteMap = new Map<string, { data: any; updated_at: number }>();
-        for (const r of rows || []) {
-          const shortKey = r.storage_key.startsWith(prefix)
-            ? r.storage_key.slice(prefix.length)
-            : r.storage_key;
-          remoteMap.set(shortKey, {
+        for (const r of rows) {
+          remoteMap.set(r.key, {
             data: r.data,
-            updated_at: Number(r.updated_at) || 0,
+            updated_at: Number(r.updatedAt) || 0,
           });
         }
 
         let updatedFromCloud = false;
-        const toPush: { storage_key: string; data: any; updated_at: number }[] = [];
+        const toPush: { key: string; data: any; updatedAt: number }[] = [];
 
         for (const key of FINANCIAL_KEYS) {
           const localRaw = localStorage.getItem(key);
@@ -196,9 +197,9 @@ export default function App() {
                 originalSetItem(`${key}__updated_at`, String(ts));
                 originalSetItem(`${ns}::${key}__updated_at`, String(ts));
                 toPush.push({
-                  storage_key: `${ns}::${key}`,
+                  key,
                   data: parsed,
-                  updated_at: ts,
+                  updatedAt: ts,
                 });
               } catch {}
             }
@@ -217,9 +218,9 @@ export default function App() {
             } else if (localUpdatedAt > remote.updated_at && localRaw !== remoteStr) {
               try {
                 toPush.push({
-                  storage_key: `${ns}::${key}`,
+                  key,
                   data: JSON.parse(localRaw),
-                  updated_at: localUpdatedAt,
+                  updatedAt: localUpdatedAt,
                 });
               } catch {}
             }
@@ -227,9 +228,7 @@ export default function App() {
         }
 
         if (toPush.length > 0) {
-          await supabase
-            .from('financial_storage')
-            .upsert(toPush, { onConflict: 'storage_key' });
+          await callDataApi('POST', { financeItems: toPush });
         }
 
         if (updatedFromCloud && isMounted) {
@@ -259,6 +258,7 @@ export default function App() {
 
   const handleLogout = () => {
     localStorage.removeItem('pf_auth_user');
+    setSessionToken(null);
     setUser(null);
   };
 
@@ -272,19 +272,14 @@ export default function App() {
 
     const ns = getCurrentUserNamespace();
     const now = Date.now();
-    const resetPayload = RESET_KEYS.map((key) => {
+    for (const key of RESET_KEYS) {
       localStorage.setItem(key, '[]');
       localStorage.setItem(`${ns}::${key}`, '[]');
       localStorage.setItem(`${key}__updated_at`, String(now));
       localStorage.setItem(`${ns}::${key}__updated_at`, String(now));
-      return { storage_key: `${ns}::${key}`, data: [], updated_at: now };
-    });
-
-    if (isSupabaseConfigured && supabase) {
-      await supabase
-        .from('financial_storage')
-        .upsert(resetPayload, { onConflict: 'storage_key' });
     }
+
+    await callDataApi('POST', { action: 'reset_finance' });
 
     window.location.reload();
   };

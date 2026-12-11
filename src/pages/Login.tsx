@@ -1,36 +1,14 @@
 import React, { useState } from 'react';
 import { User, Lock, LogIn, UserPlus } from 'lucide-react';
-import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { setSessionToken } from '@/lib/supabase';
 
 interface LoginProps {
   onLoginSuccess: () => void;
 }
 
-const LOCAL_USERS_KEY = 'pf_registered_users';
-
-interface StoredUser {
-  username: string;
-  displayName: string;
-  password: string;
-}
-
-function getLocalUsers(): Record<string, StoredUser> {
-  try {
-    const raw = localStorage.getItem(LOCAL_USERS_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveLocalUser(user: StoredUser) {
-  const users = getLocalUsers();
-  users[user.username] = user;
-  localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(users));
-}
-
-function persistSession(username: string, name: string) {
+function persistSession(username: string, name: string, token: string) {
   localStorage.setItem('pf_auth_user', JSON.stringify({ username, name }));
+  setSessionToken(token);
 }
 
 export default function Login({ onLoginSuccess }: LoginProps) {
@@ -56,90 +34,28 @@ export default function Login({ onLoginSuccess }: LoginProps) {
     setLoading(true);
 
     try {
-      if (mode === 'register') {
-        if (isSupabaseConfigured && supabase) {
-          const { data: existing } = await supabase
-            .from('app_users')
-            .select('username')
-            .eq('username', normalizedUser)
-            .maybeSingle();
-
-          if (existing) {
-            setError('Este nome de usuário já está em uso. Escolha outro ou faça login.');
-            return;
-          }
-
-          const { error: insertErr } = await supabase.from('app_users').insert({
-            username: normalizedUser,
-            display_name: rawName,
-            password: cleanPassword,
-            created_at: Date.now(),
-          });
-
-          if (insertErr) {
-            setError('Erro ao cadastrar no banco. Tente novamente.');
-            return;
-          }
-        } else {
-          const localUsers = getLocalUsers();
-          if (localUsers[normalizedUser]) {
-            setError('Este nome de usuário já existe neste dispositivo.');
-            return;
-          }
-        }
-
-        saveLocalUser({
-          username: normalizedUser,
-          displayName: rawName,
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode,
+          username: rawName,
           password: cleanPassword,
-        });
-        persistSession(normalizedUser, rawName);
-        onLoginSuccess();
+        }),
+      });
+
+      const payload = await res.json().catch(() => ({}));
+
+      if (!res.ok || !payload?.token || !payload?.user) {
+        setError(
+          payload?.error ||
+            'Usuário não encontrado ou senha incorreta. Se for seu primeiro acesso, clique em "Criar conta".'
+        );
         return;
       }
 
-      if (isSupabaseConfigured && supabase) {
-        const { data: remoteUser } = await supabase
-          .from('app_users')
-          .select('*')
-          .eq('username', normalizedUser)
-          .maybeSingle();
-
-        if (remoteUser) {
-          if (remoteUser.password !== cleanPassword) {
-            setError('Senha incorreta.');
-            return;
-          }
-
-          saveLocalUser({
-            username: remoteUser.username,
-            displayName: remoteUser.display_name,
-            password: remoteUser.password,
-          });
-          persistSession(remoteUser.username, remoteUser.display_name);
-          onLoginSuccess();
-          return;
-        }
-      }
-
-      const localUsers = getLocalUsers();
-      const foundLocal = localUsers[normalizedUser];
-
-      if (foundLocal && foundLocal.password === cleanPassword) {
-        persistSession(foundLocal.username, foundLocal.displayName);
-        onLoginSuccess();
-        return;
-      }
-
-      if (normalizedUser === 'admin' && cleanPassword === 'admin') {
-        persistSession('admin', 'Admin');
-        onLoginSuccess();
-        return;
-      }
-
-      setError(
-        'Usuário não encontrado ou senha incorreta. Se for seu primeiro acesso, clique em "Criar conta".'
-      );
+      persistSession(payload.user.username, payload.user.name, payload.token);
+      onLoginSuccess();
     } catch {
       setError('Erro ao autenticar. Verifique sua conexão.');
     } finally {

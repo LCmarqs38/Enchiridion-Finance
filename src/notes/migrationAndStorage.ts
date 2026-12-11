@@ -1,6 +1,6 @@
 import type { JSONContent } from '@tiptap/react';
 import type { NotePage } from './types';
-import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { callDataApi, getSessionToken } from '@/lib/supabase';
 
 export interface LegacyBlock {
   id?: string;
@@ -41,16 +41,6 @@ export function getCurrentUserNamespace(): string {
 export function getUserNotesStorageKey(): string {
   const ns = getCurrentUserNamespace();
   return `${ns}::${BASE_STORAGE_KEY}`;
-}
-
-function toCloudPageId(ns: string, localId: string): string {
-  return `${ns}::${localId}`;
-}
-
-function fromCloudPageId(ns: string, cloudId: string | null | undefined): string | null {
-  if (!cloudId) return null;
-  const prefix = `${ns}::`;
-  return cloudId.startsWith(prefix) ? cloudId.slice(prefix.length) : cloudId;
 }
 
 function createTextContent(text: string): JSONContent[] {
@@ -331,40 +321,39 @@ export function savePagesToStorage(pages: NotePage[]): boolean {
 }
 
 export async function syncPagesWithSupabase(localPages: NotePage[]): Promise<NotePage[] | null> {
-  if (!isSupabaseConfigured || !supabase) return null;
-
-  const ns = getCurrentUserNamespace();
-  const prefix = `${ns}::`;
+  const token = getSessionToken();
+  if (!token) return null;
 
   try {
-    const { data: remoteRows, error } = await supabase
-      .from('note_pages')
-      .select('*')
-      .like('id', `${prefix}%`)
-      .order('created_at', { ascending: true });
+    const res = await fetch('/api/data?scope=notes', {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
 
-    if (error) {
-      console.error('Erro ao buscar note_pages no Supabase:', error.message);
+    if (!res.ok) {
       return null;
     }
 
-    const remoteMap = new Map<string, NotePage>();
-    for (const row of remoteRows || []) {
-      const localId = fromCloudPageId(ns, row.id) || row.id;
-      const localParentId = fromCloudPageId(ns, row.parent_id);
+    const payload = await res.json();
+    const remoteRows: Array<any> = Array.isArray(payload?.notes) ? payload.notes : [];
 
-      remoteMap.set(localId, {
-        id: localId,
+    const remoteMap = new Map<string, NotePage>();
+    for (const row of remoteRows) {
+      remoteMap.set(String(row.id), {
+        id: String(row.id),
         title: row.title ?? 'Sem título',
         icon: row.icon || '📝',
         cover: row.cover || undefined,
-        parentId: localParentId,
-        isFavorite: Boolean(row.is_favorite),
-        isDeleted: Boolean(row.is_deleted),
+        parentId: row.parentId || null,
+        isFavorite: Boolean(row.isFavorite),
+        isDeleted: Boolean(row.isDeleted),
         comments: Array.isArray(row.comments) ? row.comments : [],
         content: row.content || { type: 'doc', content: [{ type: 'paragraph' }] },
-        createdAt: Number(row.created_at) || Date.now(),
-        updatedAt: Number(row.updated_at) || Date.now(),
+        createdAt: Number(row.createdAt) || Date.now(),
+        updatedAt: Number(row.updatedAt) || Date.now(),
       });
     }
 
@@ -392,53 +381,32 @@ export async function syncPagesWithSupabase(localPages: NotePage[]): Promise<Not
     savePagesToStorage(mergedList);
     return mergedList;
   } catch (err) {
-    console.error('Falha na sincronização com Supabase:', err);
+    console.error('Falha na sincronização com a nuvem:', err);
     return null;
   }
 }
 
 export async function pushPagesToSupabase(pages: NotePage[]): Promise<boolean> {
-  if (!isSupabaseConfigured || !supabase || pages.length === 0) return false;
-
-  const ns = getCurrentUserNamespace();
+  if (pages.length === 0) return false;
 
   try {
-    const payload = pages.map((p) => ({
-      id: toCloudPageId(ns, p.id),
-      title: p.title,
-      icon: p.icon || '📝',
-      cover: p.cover || null,
-      parent_id: p.parentId ? toCloudPageId(ns, p.parentId) : null,
-      is_favorite: Boolean(p.isFavorite),
-      is_deleted: Boolean(p.isDeleted),
-      comments: p.comments || [],
-      content: p.content,
-      created_at: p.createdAt,
-      updated_at: p.updatedAt,
-    }));
-
-    const { error } = await supabase
-      .from('note_pages')
-      .upsert(payload, { onConflict: 'id' });
-
-    if (error) {
-      console.error('Erro ao enviar note_pages para Supabase:', error.message);
+    const res = await callDataApi('POST', { notes: pages });
+    if (!res.ok) {
+      console.error('Erro ao enviar note_pages para /api/data:', res.data?.error || res.status);
       return false;
     }
     return true;
   } catch (err) {
-    console.error('Erro inesperado ao salvar no Supabase:', err);
+    console.error('Erro inesperado ao salvar notas:', err);
     return false;
   }
 }
 
 export async function deletePageFromSupabase(pageId: string): Promise<void> {
-  if (!isSupabaseConfigured || !supabase) return;
-  const ns = getCurrentUserNamespace();
   try {
-    await supabase.from('note_pages').delete().eq('id', toCloudPageId(ns, pageId));
+    await callDataApi('POST', { action: 'delete_note', noteId: pageId });
   } catch (err) {
-    console.error('Erro ao excluir página permanentemente no Supabase:', err);
+    console.error('Erro ao excluir página permanentemente:', err);
   }
 }
 
