@@ -2,7 +2,7 @@ import {
     getServiceSupabase,
     extractBearerToken,
     verifySessionToken,
-  } from './lib/server';
+  } from './lib/server.js';
   
   const ALLOWED_FINANCIAL_KEYS = new Set([
     'pf_transactions',

@@ -4,7 +4,7 @@ import {
     hashPassword,
     verifyPassword,
     signSessionToken,
-  } from './lib/server';
+  } from './lib/server.js';
   
   export default async function handler(req: any, res: any) {
     if (req.method !== 'POST') {
